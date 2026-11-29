@@ -29,7 +29,7 @@ Rejected alternatives:
 ## Evidence
 
 - **The decision exists.** D5 in `docs/decisions.md`: "Web push for alerts ... Works on the phone from a home-screen install; Tailscale issues the HTTPS cert web push needs". prd-01 and prd-02 both list "Web push, alert engine" under "Later PRD (D5)" in their Out of scope tables. Verified.
-- **Sync polls every 15 minutes and can be set faster.** `DEFAULT_SYNC_INTERVAL_MS = 900_000`, `MIN_SYNC_INTERVAL_MS = 60_000` and the `SYNC_INTERVAL_MS` variable in `server/sync/scheduler.ts:34-38`. Verified. How often Akahu allows calls is **not verified**.
+- **Sync polls every 15 minutes and can be set faster.** `DEFAULT_SYNC_INTERVAL_MS = 900_000`, `MIN_SYNC_INTERVAL_MS = 60_000` and the `SYNC_INTERVAL_MS` variable in `server/sync/scheduler.ts:34-44`. Verified. How often Akahu allows calls is **not verified**.
 - **The repo has no evidence for Akahu webhooks.** A search of the repo for "webhook" finds only `docs/audit-2026-10-23.md:118` (about email ingestion) and the lockfile. `docs/akahu-pending-semantics.md` cites Akahu's docs on pending rows, pagination and history only. Whether Akahu offers webhooks to a personal app is **not verified**.
 - **A public receiver contradicts the deploy.** `docs/deploy.md` line 85 (`fly deploy --ha=false --no-public-ips`); `scripts/start.sh` refuses to start if `tailscale serve status` shows Funnel on; prd-01 Ruling 7. Verified.
 - **A pending row carries no merchant, no category and no stable id.** `docs/akahu-pending-semantics.md` §2 (pending rows are deleted and reinserted on every sync; the settled twin arrives under a new id, "treat them as unrelated"). A settled row is keyed by `akahu_id` and keeps its local id (prd-01 Ruling 1). This is why only settled rows can carry a category, a budget fit and a once-only guarantee. Verified.
@@ -69,7 +69,7 @@ Rejected alternatives:
 ## Done when
 
 1. A test notification from Settings reaches the phone from the installed home-screen app. *Not met while* it does not arrive, or arrives only when the app is open.
-2. The push payload carries no money data. *Not met while* the bytes handed to the push library, captured in a test, contain any key other than `v`, `kind` and `transactionId`, or any amount, merchant, description, category, account or balance.
+2. The push payload carries no money data. *Not met while* the bytes handed to the push library, captured in a test, contain any key other than `v`, `kind`, `transactionId` and `count`, a `count` on anything but a summary, or any amount, merchant, description, category, account or balance.
 3. A new settled spend after a sync produces exactly one notification. *Not met while* running the same sync again, restarting the server, or two syncs in a row sends it twice, or it sends nothing.
 4. The full text agrees with the app. *Not met while* the remaining-budget figure differs by one cent from the Budgets screen for the same category and scope at the same moment, or a category with no budget is shown as having one.
 5. Turning notifications on never sends history. *Not met while* any row dated more than 3 NZ days ago is sent, or one sync run sends more than 5 individual messages (a larger batch is one summary message).
@@ -83,11 +83,11 @@ Items 2, 3, 4, 5, 6 and 8 are tests (the code does what is written). Items 1, 7,
 
 ## Rulings
 
-## Ruling 1 — A push message carries an id and nothing else (decided here; confirm at blessing)
-The payload is exactly `{ v: 1, kind: 'transaction' | 'summary', transactionId?: number }`, plus a count for a summary. No amount, merchant, description, category, account, balance or budget figure goes in any push byte. The service worker, woken by the message, asks the server for the text (`GET /api/v1/notify/events/:transactionId`, over the tailnet, same site) and shows it. If that request fails, because the phone is not on the tailnet or is offline, the worker shows the generic text "New transaction. Open Divvy." Why: the push service is a company outside the tailnet. The standard encrypts the payload, but nothing in this repo proves it, and a payload that carried money data could not be recalled after release. With an id only, a failure on the vendor side exposes timing and a device address, not money. Cost: the full text needs the phone to reach the tailnet at that moment, which is not verified (Done-when 7 covers the fallback). Extends to: adding any field to the payload is an amendment to this PRD, and a test fixes the key set.
+## Ruling 1 — A push message carries an id and nothing else (decided here; confirmed by Hannah, 2026-11-30)
+The payload is exactly `{ v: 1, kind: 'transaction', transactionId: number }` or `{ v: 1, kind: 'summary', count: number }`. The key set is `v`, `kind`, `transactionId` and `count`, and nothing else; `count` is how many transactions a summary stands for and is not money. No amount, merchant, description, category, account, balance or budget figure goes in any push byte. For a `transaction` message the service worker, woken by the message, asks the server for the text (`GET /api/v1/notify/events/:transactionId`, over the tailnet, same site), sending its own push subscription endpoint in a request header so the server can apply that device's `detail` (Ruling 2), and shows what comes back. A `summary` message makes no request: the worker shows "N new transactions. Open Divvy." from `count`. If that request fails, because the phone is not on the tailnet or is offline, the worker shows the generic text "New transaction. Open Divvy." Why: the push service is a company outside the tailnet. The standard encrypts the payload, but nothing in this repo proves it, and a payload that carried money data could not be recalled after release. With an id only, a failure on the vendor side exposes timing and a device address, not money. Cost: the full text needs the phone to reach the tailnet at that moment, which is not verified (Done-when 7 covers the fallback). Extends to: adding any field to the payload is an amendment to this PRD, and a test fixes the key set.
 
-## Ruling 2 — Lock-screen detail is a per-device switch, and the default is generic (decided here; open question 3)
-Each `push_subscriptions` row has `detail`: `minimal` (default) shows "Divvy" and "New transaction"; `full` shows the text built by Ruling 5, for example "$12.40 at Kmart, Household. $38.00 left of $50.00 this week." Both are built on the phone. The switch lives in the Settings panel and changes only that device. Why: anyone who can see the lock screen sees a `full` notification, and Hannah, who asked for the fit, can turn it on in one tap. The phone's own preview setting still applies on top. Extends to: the setting is not in the `settings` table, so `shared/contracts.ts` is not touched.
+## Ruling 2 — Lock-screen detail is a per-device switch, and the default is generic (decided here; default confirmed by Hannah, 2026-11-30)
+Each `push_subscriptions` row has `detail`: `minimal` (default) shows "Divvy" and "New transaction"; `full` shows the text built by Ruling 5, for example "$12.40 at Kmart, Household. $38.00 left of $50.00 this week." The server builds the text at the level stored for the device that asks (Ruling 1 says how the device is identified); the worker only shows it. The switch lives in the Settings panel and changes only that device. Why: anyone who can see the lock screen sees a `full` notification, and Hannah, who asked for the fit, can turn it on in one tap. The phone's own preview setting still applies on top. Extends to: the setting is not in the `settings` table, so `shared/contracts.ts` is not touched.
 
 ## Ruling 3 — Only settled transactions notify, once each (decided here; open question 2)
 A pending row has no merchant, no category and no id that survives the next sync, and its settled twin arrives under a new id with nothing linking them (`docs/akahu-pending-semantics.md` §2). Notifying on pending would send a message with no category and no budget fit, then a second for the same purchase. So the first iteration notifies when a row is stored as settled. "Live" is therefore one sync interval after the bank settles it, and how long that takes after a card swipe is **not known** and is what Done-when 10 measures. Each transaction id is notified at most once, recorded in `notification_log` with a unique key, so a restart or a repeated sync cannot resend it.
@@ -118,20 +118,20 @@ No code in this PRD changes how often sync runs, and no public address is added.
 Waves are **layers**: issues in a wave are fenced apart and built in parallel; one PR per wave. This is how prd-01 to prd-05 define a wave. Where a route belongs to a wave 2 issue, it is built behind the placeholder router from wave 1, so each lane edits only its own file, as prd-02's barrel did.
 
 **Wave 0 — operator acts (not dispatchable):**
-- Deploy the server: issue #37 (M7). Per the brief that wrote this PRD, the `fly` login on Hannah's Mac has expired; not checked here.
+- Deploy the server: issue #37 (M7).
 - Generate a VAPID key pair and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` as Fly secrets. Make an address for the subject that is not her personal one.
 - Confirm the tailnet certificate is issued and the phone reaches `https://divvy.<tailnet>.ts.net` (`docs/deploy.md`).
-- Answer open question 3 and confirm Rulings 1 and 2 at blessing.
+- Done 2026-11-30: Hannah confirmed Rulings 1 and 2 and the `minimal` default (open questions 1 and 3).
 
 **Wave 1 — the keystone (contracts, additive):**
 - `prd07 w1: a push message is a typed id-only payload with a test that fixes its keys` — creates `server/notify/contracts.ts` and its test (payload, text, detail levels).
 - `prd07 w1: push subscriptions and the notification log exist as tables` — creates the migration; schema-reviewed.
-- `prd07 w1: the push library is installed and VAPID is read in one place` — creates `server/notify/config.ts` and `server/notify/routes/index.ts` with placeholder routes answering 501; adds the dependency and the `CLAUDE.md` line; one mount line in the barrel. The only dependency-adding issue.
+- `prd07 w1: the push library is installed and VAPID is read in one place` — creates `server/notify/config.ts`, `server/notify/routes/index.ts`, and the stub route files `server/notify/routes/events.ts` and `server/notify/routes/subscriptions.ts`, each mounted and answering 501, so each wave 2 lane edits only its own route file; adds the dependency and the `CLAUDE.md` line; one mount line in the barrel. The only dependency-adding issue.
 
 **Wave 2 — behaviour (parallel):**
 - `prd07 w2: new settled transactions are found once, without a flood` — creates the detector and its database access (cursor, age guard, burst cap, skips).
-- `prd07 w2: a transaction's notification text is built from it and its budget` — creates the text builder, its line providers and `routes/events.ts`.
-- `prd07 w2: devices can subscribe, be listed and removed, and a test push can be sent` — creates the sender and `routes/subscriptions.ts`; prunes gone devices.
+- `prd07 w2: a transaction's notification text is built from it and its budget` — creates the text builder and its line providers; fills in the stub `routes/events.ts`.
+- `prd07 w2: devices can subscribe, be listed and removed, and a test push can be sent` — creates the sender; fills in the stub `routes/subscriptions.ts`; prunes gone devices.
 
 **Wave 3 — the visible slice (parallel):**
 - `prd07 w3: the scheduler sends a push for each new settled transaction after a sync` — creates `server/notify/scheduler.ts`; start and stop lines in `server/index.ts` (declared).
