@@ -7,10 +7,11 @@ import {
   type LoopbackApi,
 } from '../../../server/test-utils/app.ts'
 
-// Contract test (issue #493): the income-buckets write functions against
-// the real Express app over an in-memory database, so the method, path and
-// payload the client sends are the ones the server accepts, and a refusal
-// reaches the screen as the server's own message. Every value is invented.
+// Contract test (issues #493, #519): the income-buckets settings read and
+// write functions against the real Express app over an in-memory database,
+// so the method, path and payload the client sends are the ones the server
+// accepts, and a refusal reaches the screen as the server's own message.
+// Every value is invented.
 
 let served: LoopbackApi | undefined
 let api: typeof import('../bucketsSettings.ts')
@@ -77,6 +78,34 @@ async function insertTransaction(
   })
   return String(id)
 }
+
+describe('settings read', () => {
+  it('reads null percentages and no accounts before anything is saved', async () => {
+    expect(await api.grabBucketsSettings()).toStrictEqual({
+      percentages: null,
+      accounts: [],
+    })
+  })
+
+  it('reads back what the writes saved', async () => {
+    const id = await insertAccount()
+    await api.savePercentages(SET)
+    await api.setAccountBucket(id, 'spending')
+
+    const read = await api.grabBucketsSettings()
+
+    expect(read).toStrictEqual({
+      percentages: SET,
+      accounts: [{ id, name: 'Invented account', bucket: 'spending' }],
+    })
+    expect(Object.keys(read).sort()).toEqual(['accounts', 'percentages'])
+    expect(Object.keys(read.accounts[0]).sort()).toEqual([
+      'bucket',
+      'id',
+      'name',
+    ])
+  })
+})
 
 describe('percentages', () => {
   it('saves the set and answers it', async () => {

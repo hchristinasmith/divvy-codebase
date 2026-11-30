@@ -13,6 +13,7 @@ describe('queryKeys', () => {
         'budgets',
         'bills',
         'buckets',
+        'bucketsSettings',
         'goals',
         'habits',
         'settings',
@@ -25,7 +26,13 @@ describe('queryKeys', () => {
     for (const name of ['overview', 'budgets', 'bills', 'buckets'] as const) {
       expect(Object.keys(queryKeys[name]).sort()).toEqual(['all', 'scoped'])
     }
-    for (const name of ['goals', 'habits', 'settings', 'syncStatus'] as const) {
+    for (const name of [
+      'bucketsSettings',
+      'goals',
+      'habits',
+      'settings',
+      'syncStatus',
+    ] as const) {
       expect(Object.keys(queryKeys[name])).toEqual(['all'])
     }
   })
