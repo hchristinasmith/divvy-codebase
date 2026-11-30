@@ -677,8 +677,8 @@ describe('income: which rows count', () => {
 // Card purchases and pairing (#510), drawings and the refund test (#511)
 // ---------------------------------------------------------------------------
 
-describe('card purchases and pairing', () => {
-  it('pairs a card purchase of the same cents with pay: pay is excluded and the purchase is not spent', () => {
+describe('card purchases and pairing (prd-06 Ruling 2, #510)', () => {
+  it('never pairs a card purchase with pay of the same cents: pay is income and the purchase is spent', () => {
     const pay = tx({
       amountCents: 120000,
       description: 'Invented Employer Ltd',
@@ -690,20 +690,19 @@ describe('card purchases and pairing', () => {
       category: 'Invented Electronics',
     })
     const r = run([pay, purchase])
-    expect(r.incomeSoFarCents).toBe(0)
-    expect(countedIds(r)).toEqual([])
-    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
-      [pay.id, 'own_transfer'],
-    ])
-    expect(r.spending).toEqual({ spentCents: 0, uncategorisedCents: 0 })
-    // The pay is a paired leg in, so everyday is still +120000.
+    expect(r.incomeSoFarCents).toBe(120000)
+    expect(countedIds(r)).toEqual([pay.id])
+    expect(r.excludedInflows).toEqual([])
+    // The purchase is categorised, so none of it is uncategorised.
+    expect(r.spending).toEqual({ spentCents: 120000, uncategorisedCents: 0 })
+    // The pay is now income landing in everyday: still +120000.
     expect(net(r, 'spending')).toBe(120000)
   })
 
-  it('lets a card purchase take the inflow of a real transfer, leaving its out leg unpaired', () => {
+  it('leaves a real transfer paired when a nearer card purchase of the same cents could take its inflow', () => {
     // Everyday −5000 on the 24th, saver +5000 on the 25th (gap 1); a card
-    // purchase of −5000 on the 25th (gap 0) is nearer, so it takes the
-    // saver inflow.
+    // purchase of −5000 on the 25th (gap 0) is nearer, but a card outflow
+    // may not pair with the saver inflow, so the transfer keeps its legs.
     const [out, inn] = transfer('acc_everyday', 'acc_saver', 5000, {
       outDate: '2026-11-24',
     })
@@ -717,12 +716,30 @@ describe('card purchases and pairing', () => {
     expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
       [inn.id, 'own_transfer'],
     ])
-    // The unpaired everyday out leg is spent, uncategorised; the card
-    // purchase is not.
-    expect(r.spending).toEqual({ spentCents: 5000, uncategorisedCents: 5000 })
-    // Everyday: the out leg is unpaired, so not subtracted.
-    expect(net(r, 'spending')).toBe(0)
+    // Only the card purchase is spent, and it is categorised; the everyday
+    // out leg is a transfer leg.
+    expect(r.spending).toEqual({ spentCents: 5000, uncategorisedCents: 0 })
+    // Everyday −5000 leg out, saver +5000 leg in.
+    expect(net(r, 'spending')).toBe(-5000)
     expect(net(r, 'saving')).toBe(5000)
+  })
+
+  it('still pairs a card repayment when a card purchase of the same cents sits beside it', () => {
+    // Everyday −8000 into the card, and a card purchase of −8000 the same
+    // day. The purchase cannot pair with the card's own inflow (same
+    // account) nor with any non-card inflow, so it is spent; the
+    // repayment pairs and lowers no bucket (prd-06 Ruling 6).
+    const [out, inn] = transfer('acc_everyday', 'acc_card', 8000)
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -8000,
+      category: 'Invented Groceries',
+    })
+    const pay = tx({ amountCents: 100000, date: WEEK_START })
+    const r = run([pay, out, inn, purchase])
+    expect(r.incomeSoFarCents).toBe(100000)
+    expect(net(r, 'spending')).toBe(100000)
+    expect(r.spending).toEqual({ spentCents: 8000, uncategorisedCents: 0 })
   })
 
   it('pairs a transfer between two credit cards, so neither leg is spent', () => {
