@@ -12,6 +12,7 @@ describe('queryKeys', () => {
         'overview',
         'budgets',
         'bills',
+        'buckets',
         'goals',
         'habits',
         'settings',
@@ -21,7 +22,7 @@ describe('queryKeys', () => {
   })
 
   it('gives scoped domains an `all` prefix and a `scoped` builder, the rest only `all`', () => {
-    for (const name of ['overview', 'budgets', 'bills'] as const) {
+    for (const name of ['overview', 'budgets', 'bills', 'buckets'] as const) {
       expect(Object.keys(queryKeys[name]).sort()).toEqual(['all', 'scoped'])
     }
     for (const name of ['goals', 'habits', 'settings', 'syncStatus'] as const) {
@@ -34,6 +35,7 @@ describe('queryKeys', () => {
       queryKeys.overview,
       queryKeys.budgets,
       queryKeys.bills,
+      queryKeys.buckets,
     ]) {
       for (const scope of SCOPES) {
         expect(domain.scoped(scope)).toEqual([...domain.all, scope])
