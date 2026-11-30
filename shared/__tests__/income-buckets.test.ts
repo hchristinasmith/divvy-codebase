@@ -755,27 +755,39 @@ describe('card purchases and pairing (prd-06 Ruling 2, #510)', () => {
   })
 })
 
-describe('drawings and the refund test', () => {
+describe('drawings and the refund test (prd-06 Ruling 3, #511)', () => {
   const drawingRow = (fields: Partial<BucketTransaction>): BucketTransaction =>
     tx({ amountCents: 50000, ...fields })
 
-  it('excludes a drawing that carries a merchant as a refund', () => {
+  it('counts a drawing that carries a merchant as income', () => {
     const drawing = drawingRow({ merchantName: 'Invented Trading Co' })
     const r = run([drawing], { drawingIds: new Set([drawing.id]) })
-    expect(r.incomeSoFarCents).toBe(0)
-    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
-      [drawing.id, 'refund_or_payback'],
-    ])
+    expect(r.incomeSoFarCents).toBe(50000)
+    expect(countedIds(r)).toEqual([drawing.id])
+    expect(r.countedInflows[0].forced).toBe(false)
+    expect(r.excludedInflows).toEqual([])
   })
 
-  it('excludes a drawing whose bank text carries a hint word as a payback', () => {
+  it('counts a drawing whose bank text carries a hint word as income', () => {
     const drawing = drawingRow({
       reference: `Invented ${REFUND_HINTS[5].toUpperCase()}`,
     })
     const r = run([drawing], { drawingIds: new Set([drawing.id]) })
+    expect(r.incomeSoFarCents).toBe(50000)
+    expect(countedIds(r)).toEqual([drawing.id])
+    expect(r.excludedInflows).toEqual([])
+  })
+
+  it('still applies the refund test to the same row when it is not a matched drawing', () => {
+    const merchant = drawingRow({ merchantName: 'Invented Trading Co' })
+    const hint = drawingRow({
+      reference: `Invented ${REFUND_HINTS[5].toUpperCase()}`,
+    })
+    const r = run([merchant, hint])
     expect(r.incomeSoFarCents).toBe(0)
     expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
-      [drawing.id, 'refund_or_payback'],
+      [merchant.id, 'refund_or_payback'],
+      [hint.id, 'refund_or_payback'],
     ])
   })
 

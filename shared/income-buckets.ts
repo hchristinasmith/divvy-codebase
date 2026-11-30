@@ -32,7 +32,9 @@
 //   repayment (non-card out, card in) still pairs.
 // - Refund or payback (prd-06 Ruling 3): `isRefundOrPayback`, a merchant on
 //   the row or a `REFUND_HINTS` word in its bank text. Case-insensitive, in
-//   code only; the text is the payer's and is never handed to a model.
+//   code only; the text is the payer's and is never handed to a model. A row
+//   whose id is in `drawingIds` skips this test (amended #511), so a matched
+//   drawing is income unless it has a `not_income` verdict.
 // - Split (prd-06 Ruling 7): `splitIncome`, largest remainder, so the
 //   targets sum to the income to the cent.
 // - Moved (prd-06 Ruling 6): per bucket, the week's net placement into its
@@ -637,7 +639,11 @@ export function incomeBucketsForWeek(
     if (verdict === 'not_income') reason = 'not_income_verdict'
     else if (verdict !== 'income') {
       if (partnerOf.has(tx.id)) reason = 'own_transfer'
-      else if (isRefundOrPayback(tx)) reason = 'refund_or_payback'
+      // A matched drawing skips the refund test (prd-06 Ruling 3, amended
+      // #511): it is income whatever merchant or hint word the bank attaches.
+      else if (!input.drawingIds.has(tx.id) && isRefundOrPayback(tx)) {
+        reason = 'refund_or_payback'
+      }
     }
     if (reason === null) counted.push({ ...line, forced: verdict === 'income' })
     else excluded.push({ ...line, reason })
