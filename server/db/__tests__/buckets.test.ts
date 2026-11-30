@@ -190,6 +190,51 @@ describe('readBuckets', () => {
     ])
   })
 
+  it('takes the week and the stored range from the saved payday weekday, not the default', async () => {
+    await seed([
+      // Payday Thursday: the week starts on the 26th and pairing reads from
+      // the 24th, so the stored range starts on the 23rd in UTC.
+      tx(SAVER, '2026-11-23T12:00:00.000Z', -700),
+      // NZ 22nd at 13:00: read under the Tuesday default, not under Thursday.
+      tx(SAVER, '2026-11-22T00:00:00.000Z', -800),
+    ])
+    await connection('settings')
+      .where({ key: 'payday_weekday' })
+      .update({ value: '4' })
+
+    const result = await readBuckets(NOW, connection)
+
+    const input = handedOver()
+    expect(input.paydayWeekday).toBe(4)
+    expect(result.weekStart).toBe('2026-11-26')
+    expect(input.transactions.map((t) => t.amountCents)).toStrictEqual([-700])
+  })
+
+  it('hands over no tag on an account that is not from Akahu', async () => {
+    await seed()
+    await insertAll('accounts', [
+      {
+        id: 14,
+        akahu_id: null,
+        source: 'xero',
+        scope: 'personal',
+        name: 'Invented account',
+        created_at: STAMP,
+        updated_at: STAMP,
+      },
+    ])
+    await insertAll('account_buckets', [
+      { id: 1, account_id: 14, bucket: 'saving', updated_at: STAMP },
+      { id: 2, account_id: 12, bucket: 'saving', updated_at: STAMP },
+    ])
+
+    await readBuckets(NOW, connection)
+
+    expect(handedOver().tags).toStrictEqual([
+      { id: 2, accountId: '12', bucket: 'saving' },
+    ])
+  })
+
   it('lays drawings over the category and hands the drawing ids over as text', async () => {
     await seed([
       tx(BUSINESS, '2026-11-24T00:00:00.000Z', -50000),
