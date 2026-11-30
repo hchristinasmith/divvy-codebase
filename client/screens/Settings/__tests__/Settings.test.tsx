@@ -598,6 +598,19 @@ describe('account scope switch', () => {
   })
 })
 
+// The buckets section's own behaviour is in Buckets.test.tsx; this pins that
+// the screen mounts it. Its request goes through the never-settling fetch.
+describe('income buckets', () => {
+  it('mounts the Income buckets section on the screen', () => {
+    renderWithProviders(<SettingsScreen />)
+
+    const section = screen
+      .getByRole('heading', { level: 2, name: 'Income buckets' })
+      .closest('section') as HTMLElement
+    expect(within(section).queryByText('Loading buckets…')).not.toBeNull()
+  })
+})
+
 // The handoff's tokens where the settings screen uses them
 // (docs/design/handoff.md): class names, because the token is the behaviour.
 describe('design tokens', () => {
