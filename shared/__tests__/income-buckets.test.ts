@@ -674,6 +674,160 @@ describe('income: which rows count', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Card purchases and pairing (#510), drawings and the refund test (#511)
+// ---------------------------------------------------------------------------
+
+describe('card purchases and pairing (prd-06 Ruling 2, #510)', () => {
+  it('never pairs a card purchase with pay of the same cents: pay is income and the purchase is spent', () => {
+    const pay = tx({
+      amountCents: 120000,
+      description: 'Invented Employer Ltd',
+    })
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -120000,
+      date: '2026-11-26',
+      category: 'Invented Electronics',
+    })
+    const r = run([pay, purchase])
+    expect(r.incomeSoFarCents).toBe(120000)
+    expect(countedIds(r)).toEqual([pay.id])
+    expect(r.excludedInflows).toEqual([])
+    // The purchase is categorised, so none of it is uncategorised.
+    expect(r.spending).toEqual({ spentCents: 120000, uncategorisedCents: 0 })
+    // The pay is now income landing in everyday: still +120000.
+    expect(net(r, 'spending')).toBe(120000)
+  })
+
+  it('leaves a real transfer paired when a nearer card purchase of the same cents could take its inflow', () => {
+    // Everyday −5000 on the 24th, saver +5000 on the 25th (gap 1); a card
+    // purchase of −5000 on the 25th (gap 0) is nearer, but a card outflow
+    // may not pair with the saver inflow, so the transfer keeps its legs.
+    const [out, inn] = transfer('acc_everyday', 'acc_saver', 5000, {
+      outDate: '2026-11-24',
+    })
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -5000,
+      category: 'Invented Shoes',
+    })
+    const r = run([out, inn, purchase])
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [inn.id, 'own_transfer'],
+    ])
+    // Only the card purchase is spent, and it is categorised; the everyday
+    // out leg is a transfer leg.
+    expect(r.spending).toEqual({ spentCents: 5000, uncategorisedCents: 0 })
+    // Everyday −5000 leg out, saver +5000 leg in.
+    expect(net(r, 'spending')).toBe(-5000)
+    expect(net(r, 'saving')).toBe(5000)
+  })
+
+  it('still pairs a card repayment when a card purchase of the same cents sits beside it', () => {
+    // Everyday −8000 into the card, and a card purchase of −8000 the same
+    // day. The purchase cannot pair with the card's own inflow (same
+    // account) nor with any non-card inflow, so it is spent; the
+    // repayment pairs and lowers no bucket (prd-06 Ruling 6).
+    const [out, inn] = transfer('acc_everyday', 'acc_card', 8000)
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -8000,
+      category: 'Invented Groceries',
+    })
+    const pay = tx({ amountCents: 100000, date: WEEK_START })
+    const r = run([pay, out, inn, purchase])
+    expect(r.incomeSoFarCents).toBe(100000)
+    expect(net(r, 'spending')).toBe(100000)
+    expect(r.spending).toEqual({ spentCents: 8000, uncategorisedCents: 0 })
+  })
+
+  it('never lets one card inflow cancel both a repayment and a card outflow', () => {
+    // Everyday −6000 into the card (gap 0), and the second card −6000 the
+    // same day. The card inflow pairs with the repayment; the second card's
+    // outflow has no partner left, so it is spent.
+    const accounts: BucketAccount[] = [
+      ...ACCOUNTS,
+      { id: 'acc_card_two', scope: 'personal', role: 'credit_card' },
+    ]
+    const [out, inn] = transfer('acc_everyday', 'acc_card', 6000)
+    const cardTwoOut = tx({
+      accountId: 'acc_card_two',
+      amountCents: -6000,
+      category: 'Invented Books',
+    })
+    const r = run([out, inn, cardTwoOut], { accounts })
+    expect(r.spending).toEqual({ spentCents: 6000, uncategorisedCents: 0 })
+  })
+
+  it('pairs a transfer between two credit cards, so neither leg is spent', () => {
+    const accounts: BucketAccount[] = [
+      ...ACCOUNTS,
+      { id: 'acc_card_two', scope: 'personal', role: 'credit_card' },
+    ]
+    const [out, inn] = transfer('acc_card', 'acc_card_two', 7000)
+    const r = run([out, inn], { accounts })
+    expect(r.spending).toEqual({ spentCents: 0, uncategorisedCents: 0 })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows).toEqual([])
+  })
+})
+
+describe('drawings and the refund test (prd-06 Ruling 3, #511)', () => {
+  const drawingRow = (fields: Partial<BucketTransaction>): BucketTransaction =>
+    tx({ amountCents: 50000, ...fields })
+
+  it('counts a drawing that carries a merchant as income', () => {
+    const drawing = drawingRow({ merchantName: 'Invented Trading Co' })
+    const r = run([drawing], { drawingIds: new Set([drawing.id]) })
+    expect(r.incomeSoFarCents).toBe(50000)
+    expect(countedIds(r)).toEqual([drawing.id])
+    expect(r.countedInflows[0].forced).toBe(false)
+    expect(r.excludedInflows).toEqual([])
+  })
+
+  it('counts a drawing whose bank text carries a hint word as income', () => {
+    const drawing = drawingRow({
+      reference: `Invented ${REFUND_HINTS[5].toUpperCase()}`,
+    })
+    const r = run([drawing], { drawingIds: new Set([drawing.id]) })
+    expect(r.incomeSoFarCents).toBe(50000)
+    expect(countedIds(r)).toEqual([drawing.id])
+    expect(r.excludedInflows).toEqual([])
+  })
+
+  it('still applies the refund test to the same row when it is not a matched drawing', () => {
+    const merchant = drawingRow({ merchantName: 'Invented Trading Co' })
+    const hint = drawingRow({
+      reference: `Invented ${REFUND_HINTS[5].toUpperCase()}`,
+    })
+    const r = run([merchant, hint])
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [merchant.id, 'refund_or_payback'],
+      [hint.id, 'refund_or_payback'],
+    ])
+  })
+
+  it('excludes a drawing with a not_income verdict, with or without a merchant', () => {
+    const plain = drawingRow({})
+    const withMerchant = drawingRow({ merchantId: 'merchant_invented_3' })
+    const r = run([plain, withMerchant], {
+      drawingIds: new Set([plain.id, withMerchant.id]),
+      verdicts: verdicts([
+        [plain, 'not_income'],
+        [withMerchant, 'not_income'],
+      ]),
+    })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [plain.id, 'not_income_verdict'],
+      [withMerchant.id, 'not_income_verdict'],
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Moved and owed (prd-06 Ruling 6, Done-when 5)
 // ---------------------------------------------------------------------------
 
