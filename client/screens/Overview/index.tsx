@@ -6,6 +6,7 @@ import type { OverviewResponse, Scope } from '../../../shared/contracts.ts'
 import AccountsCard from './AccountsCard.tsx'
 import ActivityCard from './ActivityCard.tsx'
 import AlertsCard from './AlertsCard.tsx'
+import BucketsCard from './BucketsCard.tsx'
 import HeroCard from './HeroCard.tsx'
 import MoreLinks from './MoreLinks.tsx'
 import SpendingCard from './SpendingCard.tsx'
@@ -16,7 +17,8 @@ import { CARD, ERROR, MUTED, SECONDARY_BUTTON } from './styles.ts'
 // docs/design/CHANGES-2.md §2 lays it out): the safe-to-spend hero and its
 // ledger, the account cards, Strawb's tax set-aside, alerts and recent
 // activity, all from one overview read for the chosen scope, and spending
-// by category (issue 271), which reads its own.
+// by category (issue 271) and the income buckets (prd-06, issue 494),
+// which each read their own.
 //
 // The read is keyed by scope, so a scope switch shows the loading card until
 // that scope's numbers arrive, never the previous scope's. A failed refetch
@@ -105,6 +107,15 @@ function OverviewBody({
           today={data.safeToSpend.today}
         />
       </div>
+      {/* Not in Strawb scope (prd-06 Done-when 9). Keyed by scope, so a
+          switch drops a failed save's message. */}
+      {scope !== 'strawb' && (
+        <BucketsCard
+          key={`buckets-${scope}`}
+          scope={scope}
+          accounts={data.accounts}
+        />
+      )}
       <MoreLinks />
     </section>
   )
