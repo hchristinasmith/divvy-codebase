@@ -742,6 +742,24 @@ describe('card purchases and pairing (prd-06 Ruling 2, #510)', () => {
     expect(r.spending).toEqual({ spentCents: 8000, uncategorisedCents: 0 })
   })
 
+  it('never lets one card inflow cancel both a repayment and a card outflow', () => {
+    // Everyday −6000 into the card (gap 0), and the second card −6000 the
+    // same day. The card inflow pairs with the repayment; the second card's
+    // outflow has no partner left, so it is spent.
+    const accounts: BucketAccount[] = [
+      ...ACCOUNTS,
+      { id: 'acc_card_two', scope: 'personal', role: 'credit_card' },
+    ]
+    const [out, inn] = transfer('acc_everyday', 'acc_card', 6000)
+    const cardTwoOut = tx({
+      accountId: 'acc_card_two',
+      amountCents: -6000,
+      category: 'Invented Books',
+    })
+    const r = run([out, inn, cardTwoOut], { accounts })
+    expect(r.spending).toEqual({ spentCents: 6000, uncategorisedCents: 0 })
+  })
+
   it('pairs a transfer between two credit cards, so neither leg is spent', () => {
     const accounts: BucketAccount[] = [
       ...ACCOUNTS,
