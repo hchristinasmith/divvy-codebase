@@ -17,12 +17,13 @@ import {
 } from '../../test-utils/app.ts'
 import type { AccountRole, RowScope } from '../../../shared/contracts.ts'
 
-// /api/v1/buckets-settings (prd-06 wave 2, issue #493; Rulings 1, 4, 5,
-// 11): saving the five percentages, an account's bucket tag and a row's
-// income verdict, over the real app and a fresh in-memory database. The
-// module's rules are tested in server/db/__tests__/buckets-settings.test.ts;
-// this file pins the HTTP surface: status, body, the site check, and that a
-// refusal writes nothing. Every value is invented.
+// /api/v1/buckets-settings (prd-06 wave 2, issues #493, #519; Rulings 1,
+// 4, 5, 11): reading what Settings shows, and saving the five percentages,
+// an account's bucket tag and a row's income verdict, over the real app and
+// a fresh in-memory database. The module's rules are tested in
+// server/db/__tests__/buckets-settings.test.ts; this file pins the HTTP
+// surface: status, body, the site check, and that a refusal writes nothing.
+// Every value is invented.
 
 let served: LoopbackApi | undefined
 let api: LoopbackApi['api']
@@ -74,6 +75,7 @@ async function account(
     scope?: RowScope
     source?: 'akahu' | 'xero'
     role?: AccountRole
+    name?: string
   } = {},
 ): Promise<number> {
   const source = fields.source ?? 'akahu'
@@ -82,7 +84,7 @@ async function account(
     source,
     akahu_id: source === 'akahu' ? `acc_invented_${accountSeq}` : null,
     scope: fields.scope ?? 'personal',
-    name: 'Invented account',
+    name: fields.name ?? 'Invented account',
     created_at: STAMP,
     updated_at: STAMP,
   })
@@ -112,6 +114,104 @@ async function transaction(status: 'settled' | 'pending'): Promise<number> {
 // string, number or null is refused by express.json's strict mode first,
 // with the app's own 400 (see the test under PUT /percentages).
 const NOT_OBJECT: [string, unknown][] = [['an array', [1, 2]]]
+
+describe('GET /', () => {
+  const RESPONSE_KEYS = ['percentages', 'accounts']
+  const ACCOUNT_KEYS = ['id', 'name', 'bucket']
+
+  it('answers null percentages and no accounts before anything is saved', async () => {
+    const res = await api.get(BASE)
+
+    expect(res.status).toBe(200)
+    expect(res.body).toStrictEqual({ percentages: null, accounts: [] })
+    expect(Object.keys(res.body).sort()).toEqual([...RESPONSE_KEYS].sort())
+  })
+
+  it('answers the saved set and each taggable account with its bucket, and no other account column', async () => {
+    await api.put(`${BASE}/percentages`).send(SET_A)
+    const everyday = await account({ name: 'Invented everyday' })
+    const saver = await account({ role: 'savings', name: 'Invented saver' })
+    await account({ scope: 'strawb', name: 'Invented business' })
+    await account({ source: 'xero', name: 'Invented ledger' })
+    await account({ role: 'tax_pot', name: 'Invented tax pot' })
+    await account({ role: 'credit_card', name: 'Invented card' })
+    await api.put(`${BASE}/accounts/${saver}`).send({ bucket: 'saving' })
+    await connection('accounts').update({
+      formatted_account: '00-0000-0000000-00',
+      balance_cents: 123_456,
+      available_balance_cents: 123_456,
+    })
+
+    const res = await api.get(BASE)
+
+    expect(res.status).toBe(200)
+    expect(res.body).toStrictEqual({
+      percentages: SET_A,
+      accounts: [
+        { id: String(everyday), name: 'Invented everyday', bucket: null },
+        { id: String(saver), name: 'Invented saver', bucket: 'saving' },
+      ],
+    })
+    expect(Object.keys(res.body).sort()).toEqual([...RESPONSE_KEYS].sort())
+    for (const entry of res.body.accounts) {
+      expect(Object.keys(entry).sort()).toEqual([...ACCOUNT_KEYS].sort())
+    }
+    expect(res.text).not.toContain('acc_invented_')
+    expect(res.text).not.toContain('00-0000-0000000-00')
+    expect(res.text).not.toContain('123456')
+  })
+
+  it('every account it lists, PUT /accounts/:id accepts', async () => {
+    for (const role of [undefined, 'current', 'savings'] as const) {
+      await account({ role })
+    }
+    await account({ role: 'tax_pot' })
+
+    const res = await api.get(BASE)
+    expect(res.body.accounts).toHaveLength(3)
+
+    for (const { id } of res.body.accounts as { id: string }[]) {
+      const put = await api
+        .put(`${BASE}/accounts/${id}`)
+        .send({ bucket: 'trading' })
+      expect(put.status).toBe(200)
+    }
+  })
+
+  it('writes nothing', async () => {
+    await api.put(`${BASE}/percentages`).send(SET_A)
+    const id = await account()
+    await api.put(`${BASE}/accounts/${id}`).send({ bucket: 'saving' })
+    const before = { targets: await targets(), tags: await tags() }
+
+    await api.get(BASE)
+
+    expect({ targets: await targets(), tags: await tags() }).toStrictEqual(
+      before,
+    )
+  })
+
+  it('a database failure is a 500 that logs only the error class', async () => {
+    await account()
+    await connection.raw('ALTER TABLE account_buckets RENAME TO gone')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const res = await api.get(BASE)
+
+      expect(res.status).toBe(500)
+      expect(res.body).toStrictEqual({
+        error: 'Could not read buckets settings',
+      })
+      expect(log.mock.calls).toEqual([
+        ['buckets settings: could not read buckets settings', 'Error'],
+      ])
+    } finally {
+      // freshApp's rollback drops the table by name.
+      await connection.raw('ALTER TABLE gone RENAME TO account_buckets')
+    }
+  })
+})
 
 describe('PUT /percentages', () => {
   const put = (body: unknown) =>

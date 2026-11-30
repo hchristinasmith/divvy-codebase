@@ -10,9 +10,11 @@ import {
 } from '../../shared/income-buckets.ts'
 import connection from './connection.ts'
 
-// The income-buckets write module (prd-06 wave 2, issue #493): the five
-// percentages, an account's bucket tag and a row's income verdict. The
-// route is ../routes/buckets-settings.ts; the read is ./buckets.ts.
+// The income-buckets settings module (prd-06 wave 2, issues #493, #519):
+// writes the five percentages, an account's bucket tag and a row's income
+// verdict, and reads back what Settings shows (the saved percentages and
+// each taggable account's tag). The route is ../routes/buckets-settings.ts;
+// the week's figures are read by ./buckets.ts.
 //
 // - Percentages (prd-06 Ruling 1): `bucket_targets`, one row per bucket.
 //   Saved only as a whole set that names every bucket and nothing else,
@@ -30,6 +32,11 @@ import connection from './connection.ts'
 //   ON DELETE RESTRICT key would then make sync throw (see
 //   20261130120000_prd06_income_buckets.js). Changing it updates the row in
 //   place; clearing deletes it, so "no verdict" has one representation.
+// - Settings read (#519): the percentages as saved, or null until a whole
+//   set is, and every account the tag write would accept with its bucket.
+//   Which accounts those are is decided by `untaggable`, the same function
+//   `setAccountBucket` calls, so the list and the write cannot disagree. No
+//   balance, account number or Akahu id is read.
 //
 // Sync never calls this module. Instants are ISO-8601 UTC strings.
 
@@ -57,6 +64,23 @@ export interface IncomeVerdictResponse {
   /** `transactions.id` as decimal text. */
   transactionId: string
   verdict: IncomeVerdict | null
+}
+
+/** An account Settings can tag, as `GET /` lists it. */
+export interface BucketAccountRow {
+  /** `accounts.id` as decimal text. */
+  id: string
+  name: string
+  /** Its tag, or null when it has none. */
+  bucket: Bucket | null
+}
+
+/** `GET /`: what Settings shows for the income buckets. */
+export interface BucketsSettingsResponse {
+  /** The saved set in basis points, or null until every bucket is saved. */
+  percentages: BucketPercentages | null
+  /** Every account `PUT /accounts/:id` would tag, in `accounts.id` order. */
+  accounts: BucketAccountRow[]
 }
 
 /** Why an account cannot take a bucket tag (prd-06 Ruling 5). */
@@ -226,6 +250,52 @@ export async function setAccountBucket(
       .merge(['bucket', 'updated_at'])
     return { accountId: String(accountId), bucket }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Settings read
+// ---------------------------------------------------------------------------
+
+/**
+ * The saved percentages (null until a whole set is saved) and every account
+ * `setAccountBucket` would tag, each with its bucket or null, in
+ * `accounts.id` order. Eligibility is `untaggable`'s answer, not a second
+ * rule in SQL: the query reads every account and `untaggable` filters.
+ */
+export async function readBucketsSettings(
+  db: Db = connection,
+): Promise<BucketsSettingsResponse> {
+  const rows: {
+    id: number
+    name: string
+    source: string
+    scope: string
+    role: string | null
+    bucket: Bucket | null
+  }[] = await db('accounts')
+    .leftJoin(
+      'account_settings',
+      'account_settings.account_id',
+      'accounts.id',
+    )
+    .leftJoin('account_buckets', 'account_buckets.account_id', 'accounts.id')
+    .orderBy('accounts.id')
+    .select(
+      'accounts.id',
+      'accounts.name',
+      'accounts.source',
+      'accounts.scope',
+      'account_settings.role',
+      'account_buckets.bucket',
+    )
+  const accounts = rows
+    .filter((row) => untaggable({ ...row, role: row.role ?? null }) === null)
+    .map((row) => ({
+      id: String(row.id),
+      name: row.name,
+      bucket: row.bucket ?? null,
+    }))
+  return { percentages: await readPercentages(db), accounts }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,13 +1,22 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 
 import {
+  readBucketsSettings,
   savePercentages,
   setAccountBucket,
   setIncomeVerdict,
   validatePercentages,
 } from '../buckets-settings.ts'
-import type { BucketPercentages } from '../../../shared/income-buckets.ts'
-import type { AccountRole, RowScope } from '../../../shared/contracts.ts'
+import {
+  BUCKETS,
+  type BucketPercentages,
+} from '../../../shared/income-buckets.ts'
+import {
+  ACCOUNT_ROLES,
+  ROW_SCOPES,
+  type AccountRole,
+  type RowScope,
+} from '../../../shared/contracts.ts'
 import { runSync } from '../../sync/run.ts'
 import {
   at,
@@ -66,6 +75,7 @@ async function account(
     scope?: RowScope
     source?: 'akahu' | 'xero'
     role?: AccountRole
+    name?: string
   } = {},
 ): Promise<number> {
   const source = fields.source ?? 'akahu'
@@ -73,7 +83,7 @@ async function account(
     source,
     akahu_id: source === 'akahu' ? `acc_invented_${Math.random()}` : null,
     scope: fields.scope ?? 'personal',
-    name: 'Invented account',
+    name: fields.name ?? 'Invented account',
     created_at: STAMP,
     updated_at: STAMP,
   })
@@ -395,6 +405,103 @@ describe('setIncomeVerdict', () => {
   it('answers not_found for an unknown row and writes nothing', async () => {
     expect(await setIncomeVerdict(999_999, 'income')).toBe('not_found')
     expect(await verdicts()).toHaveLength(0)
+  })
+})
+
+describe('readBucketsSettings', () => {
+  const RESPONSE_KEYS = ['percentages', 'accounts']
+  const ACCOUNT_KEYS = ['id', 'name', 'bucket']
+
+  it('answers null percentages and no accounts on an empty database', async () => {
+    const read = await readBucketsSettings()
+
+    expect(read).toStrictEqual({ percentages: null, accounts: [] })
+    expect(Object.keys(read).sort()).toEqual([...RESPONSE_KEYS].sort())
+  })
+
+  it('answers the saved set as stored', async () => {
+    await savePercentages(SET_A, new Date(STAMP))
+
+    expect((await readBucketsSettings()).percentages).toStrictEqual(SET_A)
+  })
+
+  it('answers null percentages while any bucket has no row', async () => {
+    // Fewer than five rows can only come from outside savePercentages,
+    // which writes every row or none; the read still refuses half a set.
+    await db('bucket_targets').insert(
+      BUCKETS.filter((bucket) => bucket !== 'emergency').map((bucket) => ({
+        bucket,
+        basis_points: 2500,
+        updated_at: STAMP,
+      })),
+    )
+
+    expect((await readBucketsSettings()).percentages).toBeNull()
+  })
+
+  it('lists each taggable account in id order with its bucket or null, and nothing else', async () => {
+    const plain = await account({ name: 'Invented everyday' })
+    await account({ scope: 'strawb', name: 'Invented business' })
+    const savings = await account({ role: 'savings', name: 'Invented saver' })
+    await account({ role: 'tax_pot', name: 'Invented tax pot' })
+    await account({ role: 'credit_card', name: 'Invented card' })
+    await account({ source: 'xero', name: 'Invented ledger' })
+    await setAccountBucket(savings, 'emergency', new Date(STAMP))
+    // Columns the read must never carry, filled so a leak would show.
+    await db('accounts').update({
+      formatted_account: '00-0000-0000000-00',
+      balance_cents: 123_456,
+      available_balance_cents: 123_456,
+    })
+
+    const read = await readBucketsSettings()
+
+    expect(read.accounts).toStrictEqual([
+      { id: String(plain), name: 'Invented everyday', bucket: null },
+      { id: String(savings), name: 'Invented saver', bucket: 'emergency' },
+    ])
+    for (const entry of read.accounts) {
+      expect(Object.keys(entry).sort()).toEqual([...ACCOUNT_KEYS].sort())
+    }
+  })
+
+  it('does not list an account whose tag predates its becoming a tax pot', async () => {
+    const id = await account()
+    await setAccountBucket(id, 'saving', new Date(STAMP))
+    await db('account_settings').insert({
+      account_id: id,
+      role: 'tax_pot',
+      updated_at: STAMP,
+    })
+
+    expect((await readBucketsSettings()).accounts).toStrictEqual([])
+  })
+
+  it('lists exactly the accounts setAccountBucket accepts, over every source, scope and role', async () => {
+    const roles: (AccountRole | undefined)[] = [undefined, ...ACCOUNT_ROLES]
+    const ids: number[] = []
+    for (const source of ['akahu', 'xero'] as const) {
+      for (const scope of ROW_SCOPES) {
+        for (const role of roles) {
+          ids.push(await account({ source, scope, role }))
+        }
+      }
+    }
+
+    // Read first: the writes below tag every account they accept.
+    const listed = (await readBucketsSettings()).accounts.map((a) => a.id)
+    const accepted: string[] = []
+    for (const id of ids) {
+      const stored = await setAccountBucket(id, 'saving')
+      if (typeof stored === 'object' && !('refused' in stored)) {
+        accepted.push(String(id))
+      }
+    }
+
+    // Both sides non-trivial, so agreement is not two empty lists.
+    expect(accepted.length).toBeGreaterThan(0)
+    expect(accepted.length).toBeLessThan(ids.length)
+    expect(listed).toStrictEqual(accepted)
   })
 })
 

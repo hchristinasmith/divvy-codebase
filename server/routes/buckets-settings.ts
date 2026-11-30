@@ -2,7 +2,10 @@ import express from 'express'
 import type { Response } from 'express'
 
 import * as db from '../db/buckets-settings.ts'
-import type { UntaggableReason } from '../db/buckets-settings.ts'
+import type {
+  BucketsSettingsResponse,
+  UntaggableReason,
+} from '../db/buckets-settings.ts'
 import {
   BUCKETS,
   type Bucket,
@@ -11,20 +14,24 @@ import {
 import { errorClass } from '../error-class.ts'
 import { fromThisSite, writableId } from '../http.ts'
 
-// /api/v1/buckets-settings (prd-06 wave 2, issue #493; Rulings 1, 4, 5, 11),
-// mounted by ./index.ts. The three income-buckets writes; the rules are in
+// /api/v1/buckets-settings (prd-06 wave 2, issues #493, #519; Rulings 1, 4,
+// 5, 11), mounted by ./index.ts. The income-buckets settings: one read for
+// the Settings panel and the writes; the rules are in
 // ../db/buckets-settings.ts.
 //
+// GET /                   the saved percentages (or null) and every account
+//                         PUT /accounts/:id would tag, with its bucket.
 // PUT /percentages        body: every bucket's basis points, as one set.
 // PUT /accounts/:id       body: `{ bucket }`, a bucket or null to clear.
 // PUT /verdicts/:id       body: `{ verdict }`, income, not_income or null.
 //
-// Every route checks the site first, as POST /api/v1/sync/run does
-// (`fromThisSite`, prd-06 Ruling 11), then the id, then the body, and writes
-// nothing on a refusal. Errors are `{ error: string }` naming a field or a
-// reason; the only sent text echoed is an unknown key's name, as
-// ./settings.ts does, and the percentages' total. Only an error's class is
-// logged.
+// The read takes no body and writes nothing; like the app's other GET
+// routes it has no site check. Every write checks the site first, as
+// POST /api/v1/sync/run does (`fromThisSite`, prd-06 Ruling 11), then the
+// id, then the body, and writes nothing on a refusal. Errors are
+// `{ error: string }` naming a field or a reason; the only sent text echoed
+// is an unknown key's name, as ./settings.ts does, and the percentages'
+// total. Only an error's class is logged.
 
 const router = express.Router()
 
@@ -71,6 +78,21 @@ const UNTAGGABLE: Record<UntaggableReason, string> = {
   tax_pot: 'A tax pot cannot take a bucket',
   credit_card: 'A credit card cannot take a bucket',
 }
+
+// GET /api/v1/buckets-settings
+router.get('/', async (_req, res) => {
+  try {
+    const body: BucketsSettingsResponse = await db.readBucketsSettings()
+    res.json(body)
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      'buckets settings: could not read buckets settings',
+      errorClass(err),
+    )
+    refuse(res, 500, 'Could not read buckets settings')
+  }
+})
 
 // PUT /api/v1/buckets-settings/percentages
 router.put('/percentages', async (req, res) => {

@@ -7,20 +7,29 @@ import type {
 // Type only: erased from the client bundle.
 import type {
   AccountBucketResponse,
+  BucketsSettingsResponse,
   IncomeVerdictResponse,
   SetAccountBucketRequest,
   SetIncomeVerdictRequest,
 } from '../../server/db/buckets-settings.ts'
 
-// The income-buckets writes (prd-06 wave 2, issue #493; the route is
-// server/routes/buckets-settings.ts): the five percentages as one set, an
-// account's bucket tag, and a row's income verdict. Wave 3's Settings panel
-// and Overview card call these. A refused request rejects with an Error
-// whose message is the server's own `{ error }` text, so the screen can show
-// it as it is.
+// The income-buckets settings (prd-06 wave 2, issues #493, #519; the route
+// is server/routes/buckets-settings.ts): one read, of the saved percentages
+// and each taggable account's bucket, and the writes of the five
+// percentages as one set, an account's bucket tag, and a row's income
+// verdict. Wave 3's Settings panel and Overview card call these. A refused
+// request rejects with an Error whose message is the server's own
+// `{ error }` text, so the screen can show it as it is.
 //
-// None of these moves money or safe-to-spend (prd-06 Ruling 11). No query
-// keys live here: the read is client/apis/buckets.ts.
+// None of these moves money or safe-to-spend (prd-06 Ruling 11). A screen
+// caches the read under `queryKeys.bucketsSettings.all` (./queryKeys.ts),
+// and a caller of a write here invalidates that key; the week's figures are
+// client/apis/buckets.ts's read, under `queryKeys.buckets`.
+
+/** GET: the saved percentages (or null) and every taggable account. */
+export function grabBucketsSettings(): Promise<BucketsSettingsResponse> {
+  return call('/buckets-settings')
+}
 
 function put<T>(path: string, body: object): Promise<T> {
   return call(path, {

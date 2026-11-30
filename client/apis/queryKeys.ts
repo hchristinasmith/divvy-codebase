@@ -28,6 +28,7 @@ export const queryKeys = {
     all: ['buckets'] as const,
     scoped: (scope: Scope) => ['buckets', scope] as const,
   },
+  bucketsSettings: { all: ['bucketsSettings'] as const },
   goals: { all: ['goals'] as const },
   habits: { all: ['habits'] as const },
   settings: { all: ['settings'] as const },
