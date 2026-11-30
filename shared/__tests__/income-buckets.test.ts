@@ -674,6 +674,113 @@ describe('income: which rows count', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Card purchases and pairing (#510), drawings and the refund test (#511)
+// ---------------------------------------------------------------------------
+
+describe('card purchases and pairing', () => {
+  it('pairs a card purchase of the same cents with pay: pay is excluded and the purchase is not spent', () => {
+    const pay = tx({
+      amountCents: 120000,
+      description: 'Invented Employer Ltd',
+    })
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -120000,
+      date: '2026-11-26',
+      category: 'Invented Electronics',
+    })
+    const r = run([pay, purchase])
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(countedIds(r)).toEqual([])
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [pay.id, 'own_transfer'],
+    ])
+    expect(r.spending).toEqual({ spentCents: 0, uncategorisedCents: 0 })
+    // The pay is a paired leg in, so everyday is still +120000.
+    expect(net(r, 'spending')).toBe(120000)
+  })
+
+  it('lets a card purchase take the inflow of a real transfer, leaving its out leg unpaired', () => {
+    // Everyday −5000 on the 24th, saver +5000 on the 25th (gap 1); a card
+    // purchase of −5000 on the 25th (gap 0) is nearer, so it takes the
+    // saver inflow.
+    const [out, inn] = transfer('acc_everyday', 'acc_saver', 5000, {
+      outDate: '2026-11-24',
+    })
+    const purchase = tx({
+      accountId: 'acc_card',
+      amountCents: -5000,
+      category: 'Invented Shoes',
+    })
+    const r = run([out, inn, purchase])
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [inn.id, 'own_transfer'],
+    ])
+    // The unpaired everyday out leg is spent, uncategorised; the card
+    // purchase is not.
+    expect(r.spending).toEqual({ spentCents: 5000, uncategorisedCents: 5000 })
+    // Everyday: the out leg is unpaired, so not subtracted.
+    expect(net(r, 'spending')).toBe(0)
+    expect(net(r, 'saving')).toBe(5000)
+  })
+
+  it('pairs a transfer between two credit cards, so neither leg is spent', () => {
+    const accounts: BucketAccount[] = [
+      ...ACCOUNTS,
+      { id: 'acc_card_two', scope: 'personal', role: 'credit_card' },
+    ]
+    const [out, inn] = transfer('acc_card', 'acc_card_two', 7000)
+    const r = run([out, inn], { accounts })
+    expect(r.spending).toEqual({ spentCents: 0, uncategorisedCents: 0 })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows).toEqual([])
+  })
+})
+
+describe('drawings and the refund test', () => {
+  const drawingRow = (fields: Partial<BucketTransaction>): BucketTransaction =>
+    tx({ amountCents: 50000, ...fields })
+
+  it('excludes a drawing that carries a merchant as a refund', () => {
+    const drawing = drawingRow({ merchantName: 'Invented Trading Co' })
+    const r = run([drawing], { drawingIds: new Set([drawing.id]) })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [drawing.id, 'refund_or_payback'],
+    ])
+  })
+
+  it('excludes a drawing whose bank text carries a hint word as a payback', () => {
+    const drawing = drawingRow({
+      reference: `Invented ${REFUND_HINTS[5].toUpperCase()}`,
+    })
+    const r = run([drawing], { drawingIds: new Set([drawing.id]) })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [drawing.id, 'refund_or_payback'],
+    ])
+  })
+
+  it('excludes a drawing with a not_income verdict, with or without a merchant', () => {
+    const plain = drawingRow({})
+    const withMerchant = drawingRow({ merchantId: 'merchant_invented_3' })
+    const r = run([plain, withMerchant], {
+      drawingIds: new Set([plain.id, withMerchant.id]),
+      verdicts: verdicts([
+        [plain, 'not_income'],
+        [withMerchant, 'not_income'],
+      ]),
+    })
+    expect(r.incomeSoFarCents).toBe(0)
+    expect(r.excludedInflows.map((e) => [e.transactionId, e.reason])).toEqual([
+      [plain.id, 'not_income_verdict'],
+      [withMerchant.id, 'not_income_verdict'],
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Moved and owed (prd-06 Ruling 6, Done-when 5)
 // ---------------------------------------------------------------------------
 
