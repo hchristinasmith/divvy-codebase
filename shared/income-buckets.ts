@@ -299,7 +299,7 @@ export function isRefundOrPayback(
 // Split
 // ---------------------------------------------------------------------------
 
-function assertPercentages(percentages: BucketPercentages): void {
+export function assertPercentages(percentages: BucketPercentages): void {
   const keys = Object.keys(percentages)
   const known: readonly string[] = BUCKETS
   if (
