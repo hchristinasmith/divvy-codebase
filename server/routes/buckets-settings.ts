@@ -21,8 +21,9 @@ import { fromThisSite, writableId } from '../http.ts'
 //
 // Every route checks the site first, as POST /api/v1/sync/run does
 // (`fromThisSite`, prd-06 Ruling 11), then the id, then the body, and writes
-// nothing on a refusal. Errors are `{ error: string }` in fixed text that
-// names a field or a reason, never a sent value; only an error's class is
+// nothing on a refusal. Errors are `{ error: string }` naming a field or a
+// reason; the only sent text echoed is an unknown key's name, as
+// ./settings.ts does, and the percentages' total. Only an error's class is
 // logged.
 
 const router = express.Router()
