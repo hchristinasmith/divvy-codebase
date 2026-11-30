@@ -252,13 +252,12 @@ describe('the module source', () => {
   })
 
   it('imports lastPayday, findOwnTransfers and countsAsSpending rather than restating them', () => {
-    expect(source).toMatch(
-      /import \{ lastPayday \} from '\.\/safe-to-spend\.ts'/,
-    )
-    expect(source).toMatch(/\bfindOwnTransfers,\n[^}]*\} from '\.\/habits\.ts'/)
-    expect(source).toMatch(
-      /import \{ countsAsSpending, type SpendingTransaction \} from '\.\/spending\.ts'/,
-    )
+    // Any formatting of the import braces; the name must sit inside them.
+    const imports = (name: string, from: string): RegExp =>
+      new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'${from}'`)
+    expect(source).toMatch(imports('lastPayday', '\\./safe-to-spend\\.ts'))
+    expect(source).toMatch(imports('findOwnTransfers', '\\./habits\\.ts'))
+    expect(source).toMatch(imports('countsAsSpending', '\\./spending\\.ts'))
     expect(source).not.toMatch(
       /function (lastPayday|findOwnTransfers|countsAsSpending)\b/,
     )
@@ -1088,6 +1087,34 @@ describe('a whole week', () => {
         tags: rotate(TAGS, 2),
       })
       expect(r).toEqual(expected)
+    }
+  })
+
+  it('pairs the same legs in any order when several rows share the cents', () => {
+    // Two outs of 5000 the same day, one in: only one out can be the leg.
+    // `findOwnTransfers` takes equal gaps by lowest out id, never by input
+    // order, so out 21 (everyday) is the leg and out 22 (rainy) is spent.
+    // Everyday −5000, saver +5000, rainy 0; spent 5000.
+    const rows = [
+      tx({ id: '21', amountCents: -5000 }),
+      tx({ id: '22', accountId: 'acc_rainy', amountCents: -5000 }),
+      tx({ id: '23', accountId: 'acc_saver', amountCents: 5000 }),
+    ]
+    const expected = {
+      investments: 0,
+      spending: -5000,
+      saving: 5000,
+      emergency: 0,
+    }
+    for (const order of [
+      rows,
+      [...rows].reverse(),
+      [rows[1], rows[2], rows[0]],
+    ]) {
+      const r = run(order)
+      expect(nets(r)).toEqual(expected)
+      expect(r.incomeSoFarCents).toBe(0)
+      expect(r.spending.spentCents).toBe(5000)
     }
   })
 })
