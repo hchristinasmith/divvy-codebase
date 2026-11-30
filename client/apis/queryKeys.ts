@@ -8,8 +8,9 @@ import type { Scope } from '../context/ScopeContext.tsx'
 // goes after the scope. Invalidating `all` therefore reaches every scope.
 //
 // Scoped are the domains the handoff's Scope toggle names (overview, budgets,
-// bills). The others are unscoped until a screen needs otherwise; changing
-// that is an edit to this file only.
+// bills), and the income buckets (prd-06 Done-when 9). The others are
+// unscoped until a screen needs otherwise; changing that is an edit to this
+// file only.
 export const queryKeys = {
   overview: {
     all: ['overview'] as const,
@@ -22,6 +23,10 @@ export const queryKeys = {
   bills: {
     all: ['bills'] as const,
     scoped: (scope: Scope) => ['bills', scope] as const,
+  },
+  buckets: {
+    all: ['buckets'] as const,
+    scoped: (scope: Scope) => ['buckets', scope] as const,
   },
   goals: { all: ['goals'] as const },
   habits: { all: ['habits'] as const },

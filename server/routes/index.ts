@@ -2,6 +2,7 @@ import express from 'express'
 
 import accounts from './accounts.ts'
 import bills from './bills.ts'
+import buckets from './buckets.ts'
 import budgets from './budgets.ts'
 import categorise from './categorise.ts'
 import categories from './categories.ts'
@@ -40,5 +41,6 @@ router.use('/subscriptions', subscriptions)
 router.use('/spending', spending)
 router.use('/categorise', categorise)
 router.use('/agents', agents)
+router.use('/buckets', buckets)
 
 export default router
