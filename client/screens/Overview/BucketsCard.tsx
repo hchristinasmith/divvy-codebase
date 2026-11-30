@@ -54,6 +54,8 @@ import {
 //   scope's buckets read; safe-to-spend does not read verdicts, so the
 //   overview key is left alone. A refused save shows the server's message
 //   under its row (a pending row is a 409; only settled rows are listed).
+//   If the refresh after a save fails, the last figures stay with a banner
+//   saying so, as the Overview's own read does.
 //
 // An inflow's description is the payer's free text: it is rendered as
 // React text only.
@@ -76,11 +78,6 @@ const SETTINGS_PATH = '/settings'
 
 /** What a row's control does: mark not income, force income, or put back. */
 type VerdictAction = 'not_income' | 'income' | 'clear'
-
-interface VerdictChange {
-  transactionId: string
-  action: VerdictAction
-}
 
 export default function BucketsCard({
   scope,
@@ -129,15 +126,38 @@ function BucketsCardFor({
             Try again
           </button>
         </div>
-      ) : buckets.data.state === 'percentages_not_set' ? (
-        <div className="flex flex-col items-start gap-1">
-          <p className={MUTED}>Set your percentages</p>
-          <Link to={SETTINGS_PATH} className={`${LINK} text-body-13`}>
-            Go to Settings
-          </Link>
-        </div>
       ) : (
-        <BucketsBody data={buckets.data} accounts={accounts} />
+        <>
+          {/* A failed refetch (after a verdict, say) keeps the last figures,
+              so say they are stale rather than show them as current. */}
+          {buckets.isError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3"
+            >
+              <p className={ERROR}>
+                Couldn&apos;t refresh. Showing the last numbers.
+              </p>
+              <button
+                type="button"
+                className={SECONDARY_BUTTON}
+                onClick={() => void buckets.refetch()}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {buckets.data.state === 'percentages_not_set' ? (
+            <div className="flex flex-col items-start gap-1">
+              <p className={MUTED}>Set your percentages</p>
+              <Link to={SETTINGS_PATH} className={`${LINK} text-body-13`}>
+                Go to Settings
+              </Link>
+            </div>
+          ) : (
+            <BucketsBody data={buckets.data} accounts={accounts} />
+          )}
+        </>
       )}
     </section>
   )
@@ -150,28 +170,8 @@ function BucketsBody({
   data: IncomeBucketsReady
   accounts: AccountSummary[]
 }) {
-  const client = useQueryClient()
-  const verdict = useMutation({
-    mutationFn: ({ transactionId, action }: VerdictChange) =>
-      action === 'clear'
-        ? clearIncomeVerdict(transactionId)
-        : setIncomeVerdict(transactionId, action),
-    // Returned, so the row stays busy until the refetch lands.
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: queryKeys.buckets.all }),
-  })
-
   const nameOf = (accountId: string): string | null =>
     accounts.find((account) => account.id === accountId)?.name ?? null
-
-  const rowState = (transactionId: string) => ({
-    saving:
-      verdict.isPending && verdict.variables?.transactionId === transactionId,
-    error:
-      verdict.isError && verdict.variables?.transactionId === transactionId
-        ? verdict.error.message
-        : null,
-  })
 
   return (
     <>
@@ -218,8 +218,6 @@ function BucketsBody({
                 accountName={nameOf(row.accountId)}
                 note={row.forced ? 'You marked it income' : null}
                 control={{ label: 'Not income', action: 'not_income' }}
-                {...rowState(row.transactionId)}
-                onChange={(change) => verdict.mutate(change)}
               />
             ))}
           </ul>
@@ -245,8 +243,6 @@ function BucketsBody({
                     ? { label: 'Put back', action: 'clear' }
                     : { label: 'Count as income', action: 'income' }
                 }
-                {...rowState(row.transactionId)}
-                onChange={(change) => verdict.mutate(change)}
               />
             ))}
           </ul>
@@ -345,9 +341,6 @@ function InflowRow({
   accountName,
   note,
   control,
-  saving,
-  error,
-  onChange,
 }: {
   row: CountedInflow | ExcludedInflow
   today: IsoDate
@@ -355,15 +348,27 @@ function InflowRow({
   /** Why the row is where it is, when that is worth saying. */
   note: string | null
   control: { label: string; action: VerdictAction }
-  saving: boolean
-  /** The server's message for this row's last failed save. */
-  error: string | null
-  onChange: (change: VerdictChange) => void
 }) {
+  // One save per row, so a second row's save neither frees this row's
+  // control while its own is in flight nor wipes this row's refusal.
+  const client = useQueryClient()
+  const verdict = useMutation({
+    mutationFn: (action: VerdictAction) =>
+      action === 'clear'
+        ? clearIncomeVerdict(row.transactionId)
+        : setIncomeVerdict(row.transactionId, action),
+    // Returned, so the row stays busy until the refetch lands.
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: queryKeys.buckets.all }),
+  })
+  const saving = verdict.isPending
+  const error = verdict.isError ? verdict.error.message : null
+
   const description =
     row.description === null || row.description.trim() === ''
       ? 'No description'
       : row.description
+  const day = formatDay(row.date, today)
   return (
     <li
       data-inflow-id={row.transactionId}
@@ -384,7 +389,7 @@ function InflowRow({
                 <span>·</span>
               </>
             )}
-            <span>{formatDay(row.date, today)}</span>
+            <span>{day}</span>
             {note !== null && (
               <>
                 <span>·</span>
@@ -399,15 +404,12 @@ function InflowRow({
         </span>
         <button
           type="button"
-          aria-label={`${control.label}: ${description}`}
+          // The amount and day too, so two rows with the same payer text
+          // still have distinct names.
+          aria-label={`${control.label}: ${description}, ${formatCents(row.amountCents)}, ${day}`}
           disabled={saving}
           className={SECONDARY_BUTTON}
-          onClick={() =>
-            onChange({
-              transactionId: row.transactionId,
-              action: control.action,
-            })
-          }
+          onClick={() => verdict.mutate(control.action)}
         >
           {control.label}
         </button>

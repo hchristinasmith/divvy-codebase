@@ -497,7 +497,7 @@ describe('a verdict', () => {
     }
     fireEvent.click(
       within(inflowRow('501')).getByRole('button', {
-        name: 'Not income: Pay Invented',
+        name: 'Not income: Pay Invented, $1,000.00, 25 Nov',
       }),
     )
 
@@ -525,7 +525,7 @@ describe('a verdict', () => {
 
     fireEvent.click(
       within(inflowRow('504')).getByRole('button', {
-        name: 'Put back: Back Invented',
+        name: 'Put back: Back Invented, $70.00, 28 Nov',
       }),
     )
 
@@ -545,7 +545,7 @@ describe('a verdict', () => {
 
     fireEvent.click(
       within(inflowRow('503')).getByRole('button', {
-        name: 'Count as income: Refund Invented',
+        name: 'Count as income: Refund Invented, $25.00, 27 Nov',
       }),
     )
 
@@ -584,6 +584,81 @@ describe('a verdict', () => {
     expect(alert.textContent).toBe(message)
     expect(within(inflowRow('502')).queryByRole('alert')).toBeNull()
     expect(fx.callsTo('GET', BUCKETS)).toHaveLength(1)
+  })
+  it('keeps another row’s save from freeing this row or wiping its refusal', async () => {
+    const message = 'Invented refusal: that row is still pending'
+    const fx = stubFetch({
+      // 501 is refused; 502's save stays in flight.
+      put: (call) =>
+        call.url.pathname.endsWith('/501')
+          ? { status: 409, body: { error: message } }
+          : undefined,
+    })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    fireEvent.click(within(inflowRow('501')).getByRole('button'))
+    await within(inflowRow('501')).findByRole('alert')
+    const b502 = within(inflowRow('502')).getByRole('button')
+    fireEvent.click(b502)
+    await waitFor(() => expect(b502.hasAttribute('disabled')).toBe(true))
+
+    // 503's save starts while 502's is still in flight.
+    fireEvent.click(within(inflowRow('503')).getByRole('button'))
+    await waitFor(() =>
+      expect(fx.callsTo('PUT', /\/verdicts\/503$/)).toHaveLength(1),
+    )
+    expect(within(inflowRow('501')).getByRole('alert').textContent).toBe(
+      message,
+    )
+    expect(b502.hasAttribute('disabled')).toBe(true)
+    expect(inflowRow('502').textContent).toContain('Saving…')
+    fireEvent.click(b502)
+    expect(fx.callsTo('PUT', /\/verdicts\/502$/)).toHaveLength(1)
+  })
+
+  it('says the figures are stale when the refresh after a save fails', async () => {
+    const fx = stubFetch({
+      put: () => ({ body: { transactionId: '501', verdict: 'not_income' } }),
+    })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    fx.handlers.get = () => ({
+      status: 500,
+      body: { error: 'Invented refresh failure' },
+    })
+    fireEvent.click(within(inflowRow('501')).getByRole('button'))
+
+    const alert = await within(card()).findByText(
+      "Couldn't refresh. Showing the last numbers.",
+    )
+    expect(alert.closest('[role="alert"]')).not.toBeNull()
+    // The last figures stay, marked as stale, not blanked.
+    expect(screen.getByTestId('buckets-income').textContent).toBe('$1,234.57')
+
+    fx.handlers.get = () => ({ body: readyFixture() })
+    fireEvent.click(within(card()).getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(
+        within(card()).queryByText(
+          "Couldn't refresh. Showing the last numbers.",
+        ),
+      ).toBeNull(),
+    )
+  })
+
+  it('names each control by its row’s text, amount and day, so two rows with the same text differ', async () => {
+    const data = readyFixture()
+    data.countedInflows[1].description = 'Pay Invented'
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    const names = within(card())
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label'))
+    expect(new Set(names).size).toBe(names.length)
   })
 })
 
@@ -635,6 +710,117 @@ describe('loading, failure and absence', () => {
     await waitFor(() => expect(fx.callsTo('GET', BUCKETS)).toHaveLength(1))
     await waitFor(() => expect(screen.queryByTestId('buckets-card')).toBeNull())
     expect(container.innerHTML).toBe('')
+  })
+})
+
+describe('labels the server decides', () => {
+  it('shows the server’s weekStart and each bucket’s basisPoints as given', async () => {
+    const data = readyFixture()
+    data.weekStart = '2026-11-23'
+    data.buckets[0].basisPoints = 1050
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    expect(card().textContent).toContain('Since 23 Nov')
+    const rates = [
+      ...card().querySelectorAll<HTMLElement>('[data-bucket]'),
+    ].map((r) => r.querySelector('span > span')?.textContent)
+    expect(rates).toEqual(['10.5%', '10%', '40%', '20%', '10%'])
+  })
+})
+
+describe('inflow rows with missing or unmatched details', () => {
+  it.each([
+    ['null', null],
+    ['blank', '  '],
+  ])(
+    'says "No description" for a %s description and still names its control',
+    async (_label, description) => {
+      const data = readyFixture()
+      data.countedInflows[0].description = description
+      stubFetch({ get: () => ({ body: data }) })
+      renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+      await loaded()
+
+      const row = inflowRow('501')
+      expect(testIdText(row, 'inflow-description')).toBe('No description')
+      expect(within(row).getByRole('button').getAttribute('aria-label')).toBe(
+        'Not income: No description, $1,000.00, 25 Nov',
+      )
+    },
+  )
+
+  it('shows "A transfer between your accounts" and Count as income for an own_transfer row', async () => {
+    const data = readyFixture()
+    data.excludedInflows[0].reason = 'own_transfer'
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    const row = inflowRow('503')
+    expect(row.textContent).toContain('A transfer between your accounts')
+    expect(within(row).getByRole('button').textContent).toBe('Count as income')
+  })
+
+  it('omits the account name and its separator when the account is not among the accounts', async () => {
+    const data = readyFixture()
+    data.countedInflows[0].accountId = '99'
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    const row = inflowRow('501')
+    expect(row.textContent).not.toContain('Spend Invented')
+    expect(row.textContent).not.toContain('·')
+    // A row whose account is known still shows both.
+    expect(inflowRow('502').textContent).toContain('Spend Invented')
+    expect(inflowRow('502').textContent).toContain('·')
+  })
+})
+
+describe('empty inflow lists', () => {
+  it('says "No income counted yet this week." when nothing is counted', async () => {
+    const data = readyFixture()
+    data.countedInflows = []
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    expect(
+      within(card()).getByText('No income counted yet this week.'),
+    ).not.toBeNull()
+    expect(
+      within(card()).queryByRole('list', { name: 'Counted as income' }),
+    ).toBeNull()
+  })
+
+  it('hides the "Not counted" section when nothing is excluded', async () => {
+    const data = readyFixture()
+    data.excludedInflows = []
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    expect(within(card()).queryByText('Not counted')).toBeNull()
+    expect(
+      within(card()).queryByRole('list', { name: 'Not counted' }),
+    ).toBeNull()
+  })
+})
+
+describe('a tracked bucket at or under its target', () => {
+  it('shows no "above target" text when aboveTargetCents is 0', async () => {
+    const data = readyFixture()
+    for (const line of data.buckets) {
+      if (line.tracking === 'tracked') line.aboveTargetCents = 0
+    }
+    stubFetch({ get: () => ({ body: data }) })
+    renderWithProviders(<BucketsCard scope="personal" accounts={ACCOUNTS} />)
+    await loaded()
+
+    expect(bucketRow('investments').textContent).not.toContain('above target')
+    expect(card().textContent).not.toContain('above target')
   })
 })
 
