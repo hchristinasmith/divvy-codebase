@@ -111,20 +111,19 @@ async function renderLoaded() {
   return rendered
 }
 
-// Puts a settled entry under each key the section must invalidate, so a
-// test can ask whether a save marked it stale.
-function seedCaches(client: QueryClient) {
-  client.setQueryData(queryKeys.bucketsSettings.all, settings())
-  client.setQueryData(queryKeys.buckets.scoped('personal'), { seeded: true })
-}
-function invalidated(client: QueryClient) {
-  return {
-    bucketsSettings:
-      client.getQueryState(queryKeys.bucketsSettings.all)?.isInvalidated ??
-      false,
-    buckets:
-      client.getQueryState(queryKeys.buckets.scoped('personal'))
-        ?.isInvalidated ?? false,
+// Records the keys every invalidation names. The settings read is an active
+// query, so it refetches at once and its `isInvalidated` flag cannot be
+// read afterwards; the call itself is what is checked.
+function watchInvalidations(client: QueryClient) {
+  const spy = vi.spyOn(client, 'invalidateQueries')
+  return () => {
+    const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey))
+    return {
+      bucketsSettings: keys.includes(
+        JSON.stringify(queryKeys.bucketsSettings.all),
+      ),
+      buckets: keys.includes(JSON.stringify(queryKeys.buckets.all)),
+    }
   }
 }
 
@@ -215,20 +214,22 @@ describe('the five percentages', () => {
     grab.mockResolvedValue(settings({ percentages: null }))
     const stored: BucketPercentages = {
       investments: 3333,
-      trading: 3333,
-      spending: 3334,
-      saving: 0,
+      trading: 3330,
+      spending: 1665,
+      saving: 1672,
       emergency: 0,
     }
     save.mockResolvedValue(stored)
     await renderLoaded()
 
-    // 33.33 * 100 is 3332.9999999999995 in floating point; the field must
-    // still send 3333.
+    // 33.33 is a third of 100, rounded. In floating point 33.3 * 100 is
+    // 3329.9999999999995 and 16.65 * 100 is 1664.9999999999998, so a
+    // multiply-and-truncate would send 3329 and 1664 and the total would
+    // fall short; the field must send 3330 and 1665.
     type('Investments (%)', '33.33')
-    type('Trading (%)', '33.33')
-    type('Spending (%)', '33.34')
-    type('Saving (%)', '0')
+    type('Trading (%)', '33.3')
+    type('Spending (%)', '16.65')
+    type('Saving (%)', '16.72')
     type('Emergency (%)', '0')
     expect(totalText()).toBe('Total 100%')
     expect(saveButton().disabled).toBe(false)
@@ -250,14 +251,14 @@ describe('the five percentages', () => {
     const next = { ...SAVED, investments: 1500, emergency: 1500 }
     save.mockResolvedValue(next)
     const { client } = await renderLoaded()
-    seedCaches(client)
+    const invalidated = watchInvalidations(client)
 
     type('Investments (%)', '15')
     type('Emergency (%)', '15')
     fireEvent.click(saveButton())
 
     await screen.findByRole('status')
-    expect(invalidated(client)).toEqual({
+    expect(invalidated()).toEqual({
       bucketsSettings: true,
       buckets: true,
     })
@@ -268,7 +269,7 @@ describe('the five percentages', () => {
       new Error('Invented refusal: the percentages total 9990 basis points'),
     )
     const { client } = await renderLoaded()
-    seedCaches(client)
+    const invalidated = watchInvalidations(client)
 
     type('Investments (%)', '15')
     type('Emergency (%)', '15')
@@ -278,7 +279,7 @@ describe('the five percentages', () => {
       'Invented refusal: the percentages total 9990 basis points',
     )
     expect(screen.queryByRole('status')).toBeNull()
-    expect(invalidated(client)).toEqual({
+    expect(invalidated()).toEqual({
       bucketsSettings: false,
       buckets: false,
     })
@@ -335,7 +336,7 @@ describe('the account tags', () => {
   it('tags an account and refreshes the settings read and the Overview buckets', async () => {
     tag.mockResolvedValue({ accountId: '9', bucket: 'emergency' })
     const { client } = await renderLoaded()
-    seedCaches(client)
+    const invalidated = watchInvalidations(client)
 
     fireEvent.change(picker('Rainy Day Invented'), {
       target: { value: 'emergency' },
@@ -344,7 +345,7 @@ describe('the account tags', () => {
     await waitFor(() => expect(tag).toHaveBeenCalledWith('9', 'emergency'))
     expect(untag).not.toHaveBeenCalled()
     await waitFor(() =>
-      expect(invalidated(client)).toEqual({
+      expect(invalidated()).toEqual({
         bucketsSettings: true,
         buckets: true,
       }),
@@ -354,14 +355,14 @@ describe('the account tags', () => {
   it('clears a tag and refreshes the settings read and the Overview buckets', async () => {
     untag.mockResolvedValue({ accountId: '3', bucket: null })
     const { client } = await renderLoaded()
-    seedCaches(client)
+    const invalidated = watchInvalidations(client)
 
     fireEvent.change(picker('Everyday Invented'), { target: { value: '' } })
 
     await waitFor(() => expect(untag).toHaveBeenCalledWith('3'))
     expect(tag).not.toHaveBeenCalled()
     await waitFor(() =>
-      expect(invalidated(client)).toEqual({
+      expect(invalidated()).toEqual({
         bucketsSettings: true,
         buckets: true,
       }),
@@ -373,7 +374,7 @@ describe('the account tags', () => {
       new Error('Invented refusal: this account cannot take a bucket'),
     )
     const { client } = await renderLoaded()
-    seedCaches(client)
+    const invalidated = watchInvalidations(client)
 
     fireEvent.change(picker('Rainy Day Invented'), {
       target: { value: 'saving' },
@@ -385,7 +386,7 @@ describe('the account tags', () => {
     )
     expect(picker('Rainy Day Invented').value).toBe('')
     expect(within(rowOf('Everyday Invented')).queryByRole('alert')).toBeNull()
-    expect(invalidated(client)).toEqual({
+    expect(invalidated()).toEqual({
       bucketsSettings: false,
       buckets: false,
     })

@@ -1,5 +1,6 @@
 import ScreenHeader from '../../components/Shell/ScreenHeader.tsx'
 import AccountRoles from './AccountRoles.tsx'
+import Buckets from './Buckets.tsx'
 import SettingsForm from './SettingsForm.tsx'
 
 // The Settings screen (issue 46): the numbers safe-to-spend reads, and what
@@ -15,6 +16,7 @@ export default function SettingsScreen() {
       <div className="flex flex-col gap-4">
         <SettingsForm />
         <AccountRoles />
+        <Buckets />
       </div>
     </>
   )
