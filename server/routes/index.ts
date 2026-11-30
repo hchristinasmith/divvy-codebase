@@ -4,6 +4,7 @@ import accounts from './accounts.ts'
 import bills from './bills.ts'
 import buckets from './buckets.ts'
 import budgets from './budgets.ts'
+import bucketsSettings from './buckets-settings.ts'
 import categorise from './categorise.ts'
 import categories from './categories.ts'
 import goals from './goals.ts'
@@ -40,6 +41,7 @@ router.use('/habits', habits)
 router.use('/subscriptions', subscriptions)
 router.use('/spending', spending)
 router.use('/categorise', categorise)
+router.use('/buckets-settings', bucketsSettings)
 router.use('/agents', agents)
 router.use('/buckets', buckets)
 
